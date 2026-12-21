@@ -1,0 +1,5 @@
+# private / machine-local data, never goes into the flake or the store
+proton.ics.url
+local-events.txt
+*.pre-*
+result
