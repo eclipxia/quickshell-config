@@ -1,0 +1,22 @@
+# shellcheck shell=sh
+# workspace-thumbnail OUTPUT WORKSPACE_IDX: screenshot of the focused output for
+# the workspace preview. grim leaves the clipboard and its history alone.
+set -eu
+umask 077
+
+output="${1:-}"
+workspace="${2:-unknown}"
+cache_dir="${XDG_RUNTIME_DIR:-/tmp}/quickshell-workspace-thumbnails"
+
+focused_output="$(niri msg --json focused-output | jq -r '.name // empty')"
+[ "$focused_output" = "$output" ] || exit 0
+
+safe_output="$(printf '%s' "$output" | tr -c 'A-Za-z0-9_.-' '_')"
+safe_workspace="$(printf '%s' "$workspace" | tr -c 'A-Za-z0-9_.-' '_')"
+target="${cache_dir}/${safe_output}-${safe_workspace}.png"
+partial="${target}.$$"
+
+mkdir -p "$cache_dir"
+trap 'rm -f "$partial"' EXIT
+grim -o "$output" "$partial"
+mv -f "$partial" "$target"

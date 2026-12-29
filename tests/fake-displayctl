@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'status') {
+  console.log(JSON.stringify({ displays: [], temperature: 6500, errors: [] }));
+  process.exit(0);
+}
+if (args[0] !== 'layout') throw new Error('Layout fixture only');
+const outputs = [
+  { name: 'DP-1', model: 'Test display', x: 0, y: 0, width: 1920, height: 1080, scale: 1, transform: 'Normal' },
+  { name: 'HDMI-A-1', model: 'Second test display', x: 1920, y: 0, width: 1920, height: 1080, scale: 1, transform: 'Normal' },
+];
+if (args[1] === 'move') {
+  const output = outputs.find(output => output.name === args[2]);
+  if (!output) throw new Error('Display disappeared');
+  output.x = Number(args[3]);
+  output.y = Number(args[4]);
+}
+setTimeout(() => console.log(JSON.stringify({ outputs, focused: 'HDMI-A-1' })), 100);

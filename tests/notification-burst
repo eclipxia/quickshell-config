@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+count=${1:-890}
+i=0
+pids=''
+while [ "$i" -lt "$count" ]; do
+  gdbus call --session --dest org.freedesktop.Notifications \
+    --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.Notify \
+    'Quickshell regression' 0 '' "Notification $i" \
+    'Bulk clear regression: a notification with wrapping text and actions.' \
+    "['default', 'Open', 'test', 'Action']" '{}' 0 >/dev/null &
+  pids="$pids $!"
+  i=$((i + 1))
+  if [ "$((i % 8))" -eq 0 ]; then
+    for pid in $pids; do wait "$pid"; done
+    pids=''
+  fi
+done
+for pid in $pids; do wait "$pid"; done

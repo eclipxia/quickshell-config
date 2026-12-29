@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+bar_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+for command in quickshell dbus-run-session; do
+  command -v "$command" >/dev/null || { printf 'Missing test dependency: %s\n' "$command" >&2; exit 1; }
+done
+
+run_test() {
+  local name=$1 marker=$2 platform=$3 output
+  local -a environment=(env -u NIRI_SOCKET)
+  local -a bus_options=()
+  if [[ -n ${QUICKSHELL_TEST_DBUS_CONFIG:-} ]]; then
+    bus_options+=(--config-file "$QUICKSHELL_TEST_DBUS_CONFIG")
+  fi
+  if [[ "$platform" == offscreen ]]; then
+    environment+=(-u DISPLAY -u WAYLAND_DISPLAY)
+  fi
+  if ! output=$("${environment[@]}" QT_QPA_PLATFORM="$platform" QT_NO_XDG_DESKTOP_PORTAL=1 QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}" \
+    timeout --kill-after=5s 90s dbus-run-session "${bus_options[@]}" -- quickshell --path "$bar_dir/$name.qml" --no-color 2>&1); then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+  printf '%s\n' "$output"
+  if [[ "$output" != *"${marker}_PASS"* || "$output" == *"${marker}_FAIL"* || "$output" == *'ERROR'* || "$output" == *'ReferenceError:'* || "$output" == *'TypeError:'* ]]; then
+    return 1
+  fi
+}
+
+if [[ ${1:-} == --displays-only ]]; then
+  command -v node >/dev/null || { printf 'Missing test dependency: node\n' >&2; exit 1; }
+  run_test DisplayServiceTest DISPLAY_SERVICE_TEST offscreen
+  run_test DisplayLayoutServiceTest DISPLAY_LAYOUT_SERVICE_TEST offscreen
+  run_test DisplayLayoutEditorTest DISPLAY_LAYOUT_EDITOR_TEST offscreen
+  run_test DisplayPopupTest DISPLAY_POPUP_TEST offscreen
+  exit
+fi
+
+if [[ ${1:-} == --audio-only ]]; then
+  run_test AudioVolumeTest AUDIO_VOLUME_TEST offscreen
+  exit
+fi
+
+if [[ ${1:-} == --power-only ]]; then
+  run_test PowerServiceTest POWER_SERVICE_TEST offscreen
+  exit
+fi
+
+if [[ ${1:-} == --power-menu-only ]]; then
+  run_test PowerServiceTest POWER_SERVICE_TEST offscreen
+fi
+
+dependencies=(sway swaymsg node cc pkg-config wayland-scanner)
+if [[ ${1:-} != --display-hover-only && ${1:-} != --power-menu-only ]]; then dependencies+=(grim pidstat ps gdbus); fi
+for command in "${dependencies[@]}"; do
+  command -v "$command" >/dev/null || { printf 'Missing test dependency: %s\n' "$command" >&2; exit 1; }
+done
+
+if [[ ${1:-} == --processes-only ]]; then
+  run_test ProcessServiceTest PROCESS_SERVICE_TEST offscreen
+elif [[ ${1:-} == --notifications-only ]]; then
+  run_test NotificationDismissQueueTest NOTIFICATION_DISMISS_QUEUE_TEST offscreen
+elif [[ ${1:-} != --popup-only && ${1:-} != --display-hover-only && ${1:-} != --power-menu-only ]]; then
+  run_test PopupActivityTest POPUP_ACTIVITY_TEST offscreen
+  run_test MenuServicesTest MENU_SERVICES_TEST offscreen
+  run_test AudioShareServiceTest AUDIO_SHARE_SERVICE_TEST offscreen
+  run_test AudioVolumeTest AUDIO_VOLUME_TEST offscreen
+  run_test PowerServiceTest POWER_SERVICE_TEST offscreen
+  run_test ProcessServiceTest PROCESS_SERVICE_TEST offscreen
+  run_test NotificationDismissQueueTest NOTIFICATION_DISMISS_QUEUE_TEST offscreen
+  run_test DisplayServiceTest DISPLAY_SERVICE_TEST offscreen
+  run_test DisplayLayoutServiceTest DISPLAY_LAYOUT_SERVICE_TEST offscreen
+fi
+
+original_runtime=$XDG_RUNTIME_DIR
+runtime=$(mktemp -d --tmpdir quickshell-menu-test.XXXXXXXX)
+sway_pid=''
+pointer_pid=''
+cleanup() {
+  if [[ -n "$pointer_pid" ]]; then
+    kill "$pointer_pid" 2>/dev/null || true
+    wait "$pointer_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$sway_pid" ]]; then
+    kill "$sway_pid" 2>/dev/null || true
+    wait "$sway_pid" 2>/dev/null || true
+  fi
+  find "$runtime" -depth -delete
+}
+trap cleanup EXIT
+protocol=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-virtual-pointer-unstable-v1.xml
+wayland-scanner client-header "$protocol" "$runtime/virtual-pointer.h"
+wayland-scanner private-code "$protocol" "$runtime/virtual-pointer.c"
+cc -Wall -Wextra -Werror -I"$runtime" "$bar_dir/tests/virtual-pointer.c" "$runtime/virtual-pointer.c" \
+  $(pkg-config --cflags --libs wayland-client) -o "$runtime/virtual-pointer"
+export XDG_RUNTIME_DIR=$runtime PIPEWIRE_RUNTIME_DIR=$original_runtime XDG_CACHE_HOME=$runtime/cache
+unset DISPLAY WAYLAND_DISPLAY SWAYSOCK
+WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=pixman \
+  sway --config /dev/null >"$runtime/sway.log" 2>&1 &
+sway_pid=$!
+for ((attempt = 0; attempt < 100; attempt++)); do
+  for socket in "$runtime"/wayland-*; do
+    if [[ -S "$socket" ]]; then
+      export WAYLAND_DISPLAY=${socket##*/}
+      break
+    fi
+  done
+  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then break; fi
+  if ! kill -0 "$sway_pid" 2>/dev/null; then
+    cat "$runtime/sway.log" >&2
+    exit 1
+  fi
+  sleep 0.05
+done
+if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
+  cat "$runtime/sway.log" >&2
+  exit 1
+fi
+ipc_socket=$(find "$runtime" -maxdepth 1 -type s -name 'sway-ipc.*.sock' -print -quit)
+export SWAYSOCK=$ipc_socket
+swaymsg 'output HEADLESS-1 position 0 0; output HEADLESS-2 position 1280 0' >/dev/null
+: >"$runtime/pointer.log"
+"$runtime/virtual-pointer" >"$runtime/pointer.log" 2>&1 &
+pointer_pid=$!
+for ((attempt = 0; attempt < 100; attempt++)); do
+  if [[ $(<"$runtime/pointer.log") == READY ]]; then break; fi
+  if ! kill -0 "$pointer_pid" 2>/dev/null; then
+    cat "$runtime/pointer.log" >&2
+    exit 1
+  fi
+  sleep 0.05
+done
+[[ $(<"$runtime/pointer.log") == READY ]] || { printf 'Virtual pointer did not start\n' >&2; exit 1; }
+swaymsg --socket "$ipc_socket" 'seat seat0 cursor set 1 719' >/dev/null
+if [[ ${1:-} == --power-menu-only ]]; then
+  run_test PowerMenuTest POWER_MENU_TEST wayland
+  exit
+fi
+if [[ ${1:-} == --display-hover-only ]]; then
+  run_test DisplayHoverTest DISPLAY_HOVER_TEST wayland
+  exit
+fi
+if [[ ${1:-} != --notifications-only && ${1:-} != --processes-only ]]; then
+  run_test PopupLifecycleTest POPUP_LIFECYCLE_TEST wayland
+  run_test DisplayHoverTest DISPLAY_HOVER_TEST wayland
+  run_test DisplayLayoutEditorTest DISPLAY_LAYOUT_EDITOR_TEST wayland
+  run_test DisplayPopupTest DISPLAY_POPUP_TEST wayland
+fi
+if [[ ${1:-} != --notifications-only ]]; then
+  run_test ProcessPanelTest PROCESS_PANEL_TEST wayland
+fi
+if [[ ${1:-} != --processes-only ]]; then
+  run_test NotificationStressTest NOTIFICATION_STRESS_TEST wayland
+fi

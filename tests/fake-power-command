@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# != 1 )); then exit 2; fi
+sleep 0.1
+case "$1" in
+  reboot)
+    printf 'Interactive authentication required.\n' >&2
+    exit 1
+    ;;
+  poweroff | suspend) exit 0 ;;
+  *) exit 2 ;;
+esac

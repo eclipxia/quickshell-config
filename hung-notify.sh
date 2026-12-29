@@ -21,7 +21,7 @@ $reason
     focus)  [ -n "$win" ] && niri msg action focus-window --id "$win" ;;
     term)   kill -TERM "$pid" ;;
     kill)   kill -KILL "$pid" ;;
-    ignore) qs ipc call hung ignore "$pid" ;;
+    ignore) qs -p "$(dirname "$0")" ipc call hung ignore "$pid" ;;
   esac
   ;;
 recover)

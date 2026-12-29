@@ -155,7 +155,7 @@ PopupWindow {
             onClicked: {
               pw.visible = false;
               if (modelData.kill)
-                Quickshell.execDetached([Quickshell.env("HOME") + "/.config/quickshell/kill-tray.sh", pw.trayItem.id]);
+                Quickshell.execDetached([Quickshell.shellDir + "/kill-tray.sh", pw.trayItem.id]);
               else pw.trayItem.activate();
             }
           }

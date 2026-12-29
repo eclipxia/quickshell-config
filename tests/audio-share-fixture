@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+case "$1" in
+  status)
+    printf '%s\n' '{"available":true,"enabled":false,"state":"inactive"}'
+    ;;
+  on|off)
+    sleep 0.2
+    ;;
+  *) exit 1 ;;
+esac

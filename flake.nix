@@ -27,6 +27,11 @@
           jq
           ddcutil
           systemd
+          sysstat # pidstat, for the process list
+          curl # weather
+          cliphist # clipboard menu
+          wl-clipboard
+          grim # workspace previews
           libnotify
           (python3.withPackages (ps: [ ps.python-dateutil ]))
         ];
@@ -46,27 +51,28 @@
               !(
                 lib.hasPrefix "flake." n
                 || lib.hasInfix ".pre-" n
+                || lib.hasSuffix "Test.qml" n
                 || builtins.elem n [
                   ".git"
                   ".gitignore"
                   "result"
+                  "tests"
                   "proton.ics.url"
                   "local-events.txt"
                 ]
               );
           };
-          buildInputs = [ pkgs.bash ];
+          # python3 is for the shebangs of cal-events.py and bin/displayctl
+          buildInputs = [
+            pkgs.bash
+            (pkgs.python3.withPackages (ps: [ ps.python-dateutil ]))
+          ];
           dontBuild = true;
           installPhase = ''
             runHook preInstall
             mkdir -p $out/share/quickshell
             cp -r . $out/share/quickshell
-            patchShebangs $out/share/quickshell/*.sh
-            # helper scripts are referenced through $HOME/.config/quickshell; point them at the store copy
-            for f in $out/share/quickshell/*.qml; do
-              substituteInPlace "$f" \
-                --replace-quiet 'Quickshell.env("HOME") + "/.config/quickshell/' "\"$out/share/quickshell/"
-            done
+            patchShebangs --host $out/share/quickshell
             runHook postInstall
           '';
         };
@@ -118,7 +124,11 @@
           options.programs.qs-bar.enable = lib.mkEnableOption "the quickshell bar";
           config = lib.mkIf config.programs.qs-bar.enable {
             environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-            fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
+            fonts.packages = [
+              pkgs.inter
+              pkgs.nerd-fonts.jetbrains-mono
+              pkgs.nerd-fonts.symbols-only
+            ];
           };
         };
     };

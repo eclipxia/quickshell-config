@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+niri_bin="${NIRI_BIN:-niri}"
+
+if "$niri_bin" msg --json focused-output >/dev/null 2>&1; then
+  exec "$niri_bin" msg "$@"
+fi
+
+for pid in $(pgrep -f "niri --session" 2>/dev/null || true); do
+  candidate="/proc/${pid}/exe"
+  [ -x "$candidate" ] || continue
+
+  if "$candidate" msg --json focused-output >/dev/null 2>&1; then
+    exec "$candidate" msg "$@"
+  fi
+done
+
+exec "$niri_bin" msg "$@"
