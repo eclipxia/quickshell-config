@@ -177,6 +177,18 @@ Scope {
 
   HungService { id: hungService; objectName: "hungService" }
 
+  ClipboardMenu {
+    id: clipboardMenu
+    objectName: "clipboardMenu"
+    theme: popupTheme
+  }
+
+  // niri binds Mod+V to this
+  IpcHandler {
+    target: "clipboard"
+    function toggle(): void { clipboardMenu.toggle(root.focusedOutputName); }
+  }
+
   // ---- linked calendars (read-only ICS feeds, see cal-events.py) ----
   property var calEvents: ({})
   property var calList: []
@@ -2393,14 +2405,7 @@ Scope {
     MouseArea {
       parent: clipboardWidget
       anchors.fill: parent
-      onClicked: clipboardMenu.visible = !clipboardMenu.visible
-    }
-
-    ClipboardMenu {
-      objectName: "clipboardMenu"
-      id: clipboardMenu
-      theme: popupTheme
-      anchor.item: clipboardWidget
+      onClicked: clipboardMenu.toggle(clipboardWidget.QsWindow.window.screen.name)
     }
   }
 

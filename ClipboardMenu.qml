@@ -1,32 +1,56 @@
 pragma ComponentBehavior: Bound
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
 // Clipboard history (cliphist): click an entry to copy it, ✕ to delete it.
-// Click outside to close. The size is fixed, so it never resizes while open.
-PopupWindow {
+// Centred on one screen. Arrows move, Enter copies, Delete removes, Esc or a
+// click outside closes.
+PanelWindow {
   id: menu
 
   required property var theme
   property var entries: []   // [{ id, preview }], newest first
   readonly property int limit: 20
 
-  anchor.edges: Edges.Bottom | Edges.Right
-  anchor.gravity: Edges.Bottom | Edges.Left
-  anchor.margins.top: 6
-  implicitWidth: 380
-  implicitHeight: 460
+  anchors {
+    top: true
+    bottom: true
+    left: true
+    right: true
+  }
+  exclusionMode: ExclusionMode.Ignore
   color: "transparent"
-  grabFocus: true
+  visible: false
+  WlrLayershell.layer: WlrLayer.Overlay
+  WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+  WlrLayershell.namespace: "quickshell-clipboard"
 
   onVisibleChanged: {
     if (visible) reload();
-    else entries = []; // don't keep copied secrets in memory
+    else {
+      entries = []; // don't keep copied secrets in memory
+      list.currentIndex = 0;
+    }
   }
 
+  function toggle(outputName) {
+    if (visible) {
+      visible = false;
+      return;
+    }
+    const target = Quickshell.screens.find(candidate => candidate.name === outputName) || Quickshell.screens[0];
+    if (!target) return;
+    screen = target;
+    visible = true;
+    list.forceActiveFocus();
+  }
+  function copyCurrent() {
+    if (list.currentIndex >= 0 && list.currentIndex < entries.length) copy(entries[list.currentIndex].id);
+  }
   function reload() {
     if (!listProcess.running) listProcess.running = true;
   }
@@ -52,8 +76,10 @@ PopupWindow {
     stdout: StdioCollector {
       onStreamFinished: {
         if (!menu.visible) return;
+        const selected = Math.max(0, list.currentIndex);
         menu.entries = text.split("\n").filter(line => line.indexOf("\t") > 0).slice(0, menu.limit)
           .map(line => ({ "id": line.slice(0, line.indexOf("\t")), "preview": line.slice(line.indexOf("\t") + 1) }));
+        list.currentIndex = Math.min(selected, menu.entries.length - 1);
       }
     }
   }
@@ -70,11 +96,24 @@ PopupWindow {
     verticalAlignment: Text.AlignVCenter
   }
 
-  Rectangle {
+  MouseArea {
     anchors.fill: parent
+    onClicked: menu.visible = false
+  }
+
+  Rectangle {
+    objectName: "clipboardCard"
+    anchors.centerIn: parent
+    width: 520
+    height: 460
     color: menu.theme.cSurface
     border.width: 1
     border.color: menu.theme.cLine
+
+    // keeps clicks on the card from reaching the backdrop
+    MouseArea {
+      anchors.fill: parent
+    }
 
     ColumnLayout {
       anchors.fill: parent
@@ -111,14 +150,22 @@ PopupWindow {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: menu.entries
+        focus: true
+        highlightMoveDuration: 0
+        keyNavigationWraps: true
+        Keys.onEscapePressed: menu.visible = false
+        Keys.onReturnPressed: menu.copyCurrent()
+        Keys.onEnterPressed: menu.copyCurrent()
+        Keys.onDeletePressed: if (currentIndex >= 0 && currentIndex < count) menu.remove(menu.entries[currentIndex].id)
         ScrollBar.vertical: ScrollBar {}
 
         delegate: Rectangle {
           id: row
           required property var modelData
+          required property int index
           width: list.width - 8
           height: 30
-          color: rowArea.containsMouse || removeArea.containsMouse ? menu.theme.cHover : "transparent"
+          color: ListView.isCurrentItem || rowArea.containsMouse || removeArea.containsMouse ? menu.theme.cHover : "transparent"
 
           MouseArea {
             id: rowArea
