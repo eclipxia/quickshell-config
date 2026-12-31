@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 
+# Under oxwc, translate to its IPC instead.
+if [ -n "${OXWC_SOCKET:-}" ] && [ -S "$OXWC_SOCKET" ]; then
+  exec python3 "$(dirname "$0")/oxwc-niri-msg" "$@"
+fi
+
 niri_bin="${NIRI_BIN:-niri}"
 
 if "$niri_bin" msg --json focused-output >/dev/null 2>&1; then

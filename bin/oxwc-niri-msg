@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""The parts of `niri msg` the bar uses, answered by oxwc's IPC socket.
+
+bin/niri-msg runs this under oxwc. Window lists need the `clients` request,
+which is a patch to oxwc carried in the NixOS config.
+"""
+import json
+import os
+import select
+import socket
+import sys
+
+QUIET = 0.05  # seconds without data before a burst of lines counts as complete
+REFRESH = 2  # seconds; catches changes oxwc does not announce, such as floating
+
+
+def connect(command):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(os.environ["OXWC_SOCKET"])
+    sock.sendall(command.encode() + b"\n")
+    return sock
+
+
+def clients():
+    with connect("clients") as sock, sock.makefile(encoding="utf-8", errors="replace") as lines:
+        found = []
+        for line in lines:
+            fields = line.rstrip("\n").split("\t", 7)
+            if fields[0] != "client":
+                break
+            _, wid, output, tags, focused, floating, app_id, title = fields
+            found.append({
+                "id": int(wid), "output": output, "tags": int(tags),
+                "focused": focused == "1", "floating": floating == "1",
+                "app_id": app_id, "title": title,
+            })
+        return found
+
+
+def parse_output(line):
+    """'output name tagset occupied active symbol title', tab separated."""
+    fields = line.split("\t", 6)
+    if len(fields) < 6 or fields[0] != "output":
+        return None
+    return fields[1], {"tagset": int(fields[2]), "occupied": int(fields[3]), "active": fields[4] == "1"}
+
+
+def read_lines(sock, buffer, timeout):
+    """Lines that arrive within timeout, then until the socket goes quiet."""
+    lines = []
+    while select.select([sock], [], [], timeout)[0]:
+        data = sock.recv(4096)
+        if not data:
+            sys.exit(0)  # oxwc quit
+        buffer += data
+        *complete, rest = bytes(buffer).split(b"\n")
+        buffer[:] = rest
+        lines += [line.decode(errors="replace") for line in complete]
+        timeout = QUIET
+    return lines
+
+
+def snapshot():
+    """Every output's state. oxwc only reports it to subscribers."""
+    with connect("subscribe") as sock:
+        return dict(filter(None, map(parse_output, read_lines(sock, bytearray(), 1))))
+
+
+def lowest(mask):
+    return (mask & -mask).bit_length()
+
+
+def niri_state(outputs, windows):
+    workspaces, ids = [], {}
+    for number, (name, state) in enumerate(sorted(outputs.items()), 1):
+        shown = state["tagset"] | state["occupied"]
+        for tag in range(1, shown.bit_length() + 1):
+            bit = 1 << (tag - 1)
+            if not shown & bit:
+                continue
+            is_active = tag == lowest(state["tagset"])
+            ids[name, tag] = number * 100 + tag
+            workspaces.append({
+                "id": ids[name, tag], "idx": tag, "name": None, "output": name,
+                "is_active": is_active, "is_focused": is_active and state["active"],
+                "is_urgent": False,
+            })
+    result = []
+    for window in windows:
+        state = outputs.get(window["output"])
+        if state is None:
+            continue
+        # A window on several tags is listed under one of those in view, if any.
+        tag = lowest(window["tags"] & state["tagset"] or window["tags"])
+        result.append({
+            "id": window["id"], "app_id": window["app_id"], "title": window["title"],
+            "workspace_id": ids.get((window["output"], tag)),
+            "is_focused": window["focused"], "is_floating": window["floating"],
+            "is_urgent": False,
+        })
+    return workspaces, result
+
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+
+def event_stream():
+    outputs, buffer, sent = {}, bytearray(), None
+    with connect("subscribe") as sock:
+        while True:
+            outputs.update(filter(None, map(parse_output, read_lines(sock, buffer, REFRESH))))
+            state = niri_state(outputs, clients())
+            if state != sent:
+                emit({"WorkspacesChanged": {"workspaces": state[0]}})
+                emit({"WindowsChanged": {"windows": state[1]}})
+                sent = state
+
+
+def dispatch(*args):
+    with connect(" ".join(["dispatch", *map(str, args)])) as sock, sock.makefile() as reply:
+        answer = reply.readline().strip()
+    if answer != "ok":
+        sys.exit(f"oxwc: {answer}")
+
+
+def action(name, args):
+    match name:
+        case "focus-workspace":
+            tag = int(args[0])
+            # Asking for the tag already shown would switch back to the last one.
+            if any(o["active"] and o["tagset"] == 1 << (tag - 1) for o in snapshot().values()):
+                return
+            dispatch("view-tag", tag - 1)
+        case "power-on-monitors":
+            dispatch("output-power", 1)
+        case "quit":
+            dispatch("quit")
+        case "switch-preset-column-width":
+            dispatch("toggle-width", 1)
+        case _:
+            sys.exit(f"oxwc has no equivalent of the niri action {name}")
+
+
+def main(args):
+    match args:
+        case ["msg", *rest]:
+            main(rest)
+        case ["--json", "event-stream"]:
+            event_stream()
+        case ["--json", "focused-output"]:
+            focused = next((name for name, o in snapshot().items() if o["active"]), None)
+            print(json.dumps({"name": focused} if focused else None))
+        case ["action", name, *rest]:
+            action(name, rest)
+        case _:
+            sys.exit(f"oxwc-niri-msg: unsupported: {' '.join(args)}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

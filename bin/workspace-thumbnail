@@ -8,7 +8,7 @@ output="${1:-}"
 workspace="${2:-unknown}"
 cache_dir="${XDG_RUNTIME_DIR:-/tmp}/quickshell-workspace-thumbnails"
 
-focused_output="$(niri msg --json focused-output | jq -r '.name // empty')"
+focused_output="$(sh "$(dirname "$0")/niri-msg" --json focused-output | jq -r '.name // empty')"
 [ "$focused_output" = "$output" ] || exit 0
 
 safe_output="$(printf '%s' "$output" | tr -c 'A-Za-z0-9_.-' '_')"
