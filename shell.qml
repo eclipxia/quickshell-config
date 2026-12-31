@@ -26,6 +26,8 @@ Scope {
   property string metricsBin: Quickshell.shellDir + "/bin/metrics"
   property string workspaceThumbnailBin: Quickshell.shellDir + "/bin/workspace-thumbnail"
   readonly property int burnInSaverTimeoutMs: burnInSaverDemo ? 1000 : 15 * 60 * 1000
+  // oxwc has a fixed set of numbered tags, so show them all as numbers.
+  readonly property bool numberedTags: !!Quickshell.env("OXWC_SOCKET")
   readonly property bool burnInSaverDemo: Quickshell.env("QUICKSHELL_BURN_IN_SAVER_DEMO") === "1"
   property double burnInNowMs: Date.now()
   property string focusedOutputName: ""
@@ -304,6 +306,10 @@ Scope {
     const workspaces = root.workspaces.filter(workspace => workspace.output === outputName)
       .sort((left, right) => left.idx - right.idx);
 
+    if (root.numberedTags) {
+      return workspaces;
+    }
+
     return workspaces.filter((workspace, index) => !root.trailingEmptyWorkspace(workspace, index, workspaces));
   }
 
@@ -562,6 +568,10 @@ Scope {
   }
 
   function workspaceGlyph(workspace) {
+    if (root.numberedTags) {
+      return String(workspace.idx);
+    }
+
     if (root.workspaceUrgent(workspace) || workspace.is_active) {
       return "●";
     }
@@ -2553,8 +2563,17 @@ Scope {
           text: root.workspaceGlyph(modelData)
           color: root.workspaceColor(modelData)
           font.family: "Inter"
-          font.pixelSize: 18
+          font.pixelSize: root.numberedTags ? 14 : 18
           font.weight: Font.DemiBold
+        }
+
+        Rectangle {
+          visible: root.numberedTags && modelData.is_active
+          anchors.horizontalCenter: parent.horizontalCenter
+          anchors.bottom: parent.bottom
+          width: 10
+          height: 2
+          color: root.workspaceColor(modelData)
         }
       }
     }

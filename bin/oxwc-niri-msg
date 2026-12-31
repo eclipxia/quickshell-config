@@ -12,6 +12,7 @@ import sys
 
 QUIET = 0.05  # seconds without data before a burst of lines counts as complete
 REFRESH = 2  # seconds; catches changes oxwc does not announce, such as floating
+TAGS = 9  # as many as the oxwc config sets; all are listed, empty or not
 
 
 def connect(command):
@@ -73,11 +74,7 @@ def lowest(mask):
 def niri_state(outputs, windows):
     workspaces, ids = [], {}
     for number, (name, state) in enumerate(sorted(outputs.items()), 1):
-        shown = state["tagset"] | state["occupied"]
-        for tag in range(1, shown.bit_length() + 1):
-            bit = 1 << (tag - 1)
-            if not shown & bit:
-                continue
+        for tag in range(1, TAGS + 1):
             is_active = tag == lowest(state["tagset"])
             ids[name, tag] = number * 100 + tag
             workspaces.append({
