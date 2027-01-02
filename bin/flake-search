@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# The launcher's /pkg and /option commands.
+#   flake-search pkg|option <query>    print "name<TAB>description" matches
+#   flake-search build pkg|option      (re)build that index
+#   flake-search warm                  build what is missing or out of date
+# The flake is QS_FLAKE_DIR, by default ~/git/NixOS.
+set -euo pipefail
+
+self=$(readlink -f "$0")
+flake=${QS_FLAKE_DIR:-$HOME/git/NixOS}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/quickshell-search
+mkdir -p "$cache"
+
+index() { # attribute of flake-index.nix
+  nix eval --impure --json --file "${self%/*}/flake-index.nix" "$1" \
+    --argstr dir "$flake"
+}
+rows='.[] | [.name, (.description | gsub("\\s+"; " "))] | @tsv'
+
+if [ "$1" = build ]; then
+  tmp=$(mktemp "$cache/tmp.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  if [ "$2" = option ]; then
+    index options | jq -r "$rows" >"$tmp"
+  else
+    nixpkgs=$(index nixpkgs | jq -r .)
+    nix search "path:$nixpkgs" '^' --json |
+      jq -r 'to_entries | map({name: (.key | sub("^legacyPackages\\.[^.]+\\."; "")), description: .value.description}) | '"$rows" >"$tmp"
+    # an input that does not evaluate must not cost the nixpkgs results
+    index inputPackages | jq -r "$rows" >>"$tmp" || true
+  fi
+  mv "$tmp" "$cache/$2"
+  exit
+fi
+
+# built in its own session, so closing the launcher does not stop it; a second
+# caller waits for the first build instead of starting another
+build() {
+  setsid flock "$cache/$1.lock" bash -c '[ -s "$3" ] && [ "$3" -nt "$4" ] && exit; exec nice bash "$1" build "$2"' \
+    _ "$self" "$1" "$cache/$1" "$cache/$1.stamp" >"$cache/$1.log" 2>&1 &
+}
+# packages only change with the lock file, options with any nix file
+stale() {
+  local names=(-name flake.lock)
+  [ "$1" = option ] && names=(\( -name '*.nix' -o -name flake.lock \))
+  [ -n "$(find "$flake" -name .git -prune -o "${names[@]}" -newer "$cache/$1" -print -quit)" ]
+}
+# touched when an index is out of date, so one build answers all callers
+refresh() {
+  touch "$cache/$1.stamp"
+  build "$1"
+}
+
+if [ "$1" = warm ]; then
+  for kind in option pkg; do
+    if [ ! -s "$cache/$kind" ] || stale "$kind"; then
+      refresh "$kind"
+      wait $! || true # one at a time: each evaluation takes a lot of memory
+    fi
+  done
+  exit
+fi
+
+kind=$1
+file=$cache/$kind
+if [ ! -s "$file" ]; then
+  build "$kind"
+  wait $! || true
+  [ -s "$file" ] || exit 1
+elif stale "$kind"; then
+  refresh "$kind" # answer from the old index meanwhile
+fi
+
+# exact name, then names starting with the query, containing it, then descriptions
+# grep first: awk then only ranks the few lines that match
+{ LC_ALL=C grep -iF -e "$2" "$file" || true; } | QUERY=${2,,} awk -F'\t' '
+  BEGIN { q = ENVIRON["QUERY"] }
+  {
+    name = tolower($1)
+    if (name == q) rank = 0
+    else if (index(name, q) == 1) rank = 1
+    else if (index(name, q)) rank = 2
+    else if (index(tolower($2), q)) rank = 3
+    else next
+    print rank "\t" length($1) "\t" $0
+  }' | sort -t$'\t' -k1,1n -k2,2n | sed -n '1,100p' | cut -f3-

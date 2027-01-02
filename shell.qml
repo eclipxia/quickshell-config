@@ -1,4 +1,5 @@
 //@ pragma UseQApplication
+//@ pragma IconTheme breeze-dark
 pragma ComponentBehavior: Bound
 
 import Quickshell
@@ -183,6 +184,19 @@ Scope {
     id: clipboardMenu
     objectName: "clipboardMenu"
     theme: popupTheme
+  }
+
+  Launcher {
+    id: launcher
+    objectName: "launcher"
+    theme: popupTheme
+    niriMsgBin: root.niriMsgBin
+  }
+
+  // niri binds Mod+Space to this
+  IpcHandler {
+    target: "launcher"
+    function toggle(): void { launcher.toggle(root.focusedOutputName); }
   }
 
   // niri binds Mod+V to this
@@ -1598,7 +1612,7 @@ Scope {
 
   function runPowerAction(action) {
     if (action === "lock") {
-      sessionLock.locked = true;
+      sessionLock.engage();
     } else if (action === "suspend") {
       if (!keepAwake.enabled) powerService.run(action);
       return false;
@@ -2356,7 +2370,7 @@ Scope {
     MouseArea {
       parent: launcherWidget
       anchors.fill: parent
-      onClicked: Quickshell.execDetached(["rofi", "-show", "drun"])
+      onClicked: launcher.toggle(launcherWidget.QsWindow.window.screen.name)
     }
   }
 

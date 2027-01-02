@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The launcher's /fzg command.
+#   fzg-menu repos                  git repos under FZG_PATHS
+#   fzg-menu branches <repo>        its local branches
+#   fzg-menu open <repo> <branch>   run fzg in kitty with both already picked
+set -euo pipefail
+# set by qs-bar off NixOS for itself, not for the host's programs
+if [ "${QS_FOREIGN:-}" = 1 ]; then
+  unset LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_DIRS GBM_BACKENDS_PATH FONTCONFIG_FILE
+fi
+
+case "$1" in
+  repos)
+    IFS=: read -ra roots <<<"${FZG_PATHS:-$HOME/git:$HOME/Documents}"
+    # find fails on a missing root; the others are still listed
+    { find "${roots[@]}" \( -name node_modules -o -name .venv -o -name venv \) -prune -o \
+      -type d -name .git -print 2>/dev/null || true; } | sed 's|/\.git$||' | sort
+    ;;
+  branches)
+    git -C "$2" branch --format='%(refname:short)' | sed '/^(/d'
+    ;;
+  open)
+    # fzg asks fzf twice; this stand-in answers with the repo, then the branch.
+    # The window stays open with a shell if fzg fails.
+    exec env FZG_REPO="$2" FZG_BRANCH="$3" kitty -- zsh -ic \
+      'fzf() { grep -Fxm1 -e "$FZG_REPO" -e "$FZG_BRANCH"; }; fzg || exec zsh'
+    ;;
+esac

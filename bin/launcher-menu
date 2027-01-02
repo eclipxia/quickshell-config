@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# The launcher's / commands.
+#   launcher-menu list <command> [arg]   print "value<TAB>label" rows
+#   launcher-menu do <command> [value…]  act on the picked value
+# `do` for rebuild, update, run, tmux, fzp and fzsp opens kitty.
+set -euo pipefail
+# set by qs-bar off NixOS for itself, not for the host's programs
+if [ "${QS_FOREIGN:-}" = 1 ]; then
+  unset LIBGL_DRIVERS_PATH __EGL_VENDOR_LIBRARY_DIRS GBM_BACKENDS_PATH FONTCONFIG_FILE
+fi
+
+flake=${QS_FLAKE_DIR:-$HOME/git/NixOS}
+walls=${QS_WALLPAPER_DIR:-$HOME/Pictures/wallpapers}
+
+# a terminal that stays open with a shell afterwards
+terminal() { exec kitty -- zsh -ic "$1; exec zsh" zsh "${@:2}"; }
+# subdirectories of the first argument, as rows
+subdirs() { find "$1" -mindepth 1 -maxdepth "${2:-1}" -type d -not -path '*/.*' 2>/dev/null | sort || true; }
+
+rebuild() {
+  # Local clones next to the flake that are ahead of the lock, or have
+  # uncommitted changes, replace the locked input.
+  local args=() name rev dir
+  while IFS=$'\t' read -r name rev; do
+    dir=$(dirname "$flake")/$name
+    [ -d "$dir/.git" ] && [ -n "$rev" ] || continue
+    if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ] ||
+      { git -C "$dir" cat-file -e "$rev" 2>/dev/null && ! git -C "$dir" merge-base --is-ancestor HEAD "$rev"; }; then
+      args+=(--override-input "$name" "$dir")
+    fi
+  done < <(jq -r '. as $lock | .nodes.root.inputs | to_entries[] | select(.value | type == "string")
+    | [.key, ($lock.nodes[.value].locked.rev // "")] | @tsv' "$flake/flake.lock")
+
+  echo "nixos-rebuild switch --flake $flake#$(uname -n) ${args[*]}"
+  sudo nixos-rebuild switch --flake "$flake#$(uname -n)" "${args[@]}" &&
+    systemctl --user daemon-reload && systemctl --user restart qs-bar
+}
+
+list() {
+  case "$1" in
+    update)
+      printf '\tall inputs\n'
+      jq -r '.nodes.root.inputs | keys[] | [., .] | @tsv' "$flake/flake.lock"
+      ;;
+    tmux)
+      tmux list-sessions -F $'#{session_name}\t#{session_name}  (#{session_windows} windows#{?session_attached, attached,})' 2>/dev/null || true
+      ;;
+    fzp) subdirs "${FZP_ROOT:-$HOME/git}" | awk -v h="$HOME" '{ l = $0; sub("^" h, "~", l); print $0 "\t" l }' ;;
+    fzsp) subdirs "${FZSP_ROOT:-$HOME/Documents/school}" 2 | awk -v h="$HOME" '{ l = $0; sub("^" h, "~", l); print $0 "\t" l }' ;;
+    subdirs)
+      printf '.\t.\n'
+      (cd "$2" && find . -mindepth 1 -maxdepth 1 -type d | sort | awk '{ print $0 "\t" $0 }')
+      ;;
+    win)
+      niri msg --json windows |
+        jq -r '.[] | [(.id | tostring), "\(.title // "" | gsub("\\s+"; " "))  —  \(.app_id // "")"] | @tsv'
+      ;;
+    kill)
+      ps -u "$(id -u)" -o pid=,rss=,args= --sort=-rss |
+        awk '{ pid = $1; mb = int($2 / 1024); $1 = $2 = ""; sub(/^ +/, ""); gsub(/\/nix\/store\/[^\/ ]+\//, ""); print pid "\t" mb " MB  " substr($0, 1, 200) }'
+      ;;
+    emoji)
+      # "1F600 ; fully-qualified # 😀 E1.0 grinning face"; skin tones are left out
+      sed -nE 's/^[^;#]+; fully-qualified +# ([^ ]+) E[0-9.]+ (.*)$/\1\t\1  \2/p' "${QS_EMOJI_FILE:?}" | grep -v 'skin tone'
+      ;;
+    keys)
+      local config=$HOME/.config/niri/config.kdl
+      [ -e "$config" ] || config=/etc/niri/config.kdl
+      sed -nE '/^binds/,/^}/ s/^ +([A-Za-z0-9_+]+)[^{]*\{ *(.*[^ ;]);? *\} *$/\1\t\1  —  \2/p' "$config"
+      ;;
+    wall)
+      find -L "$walls" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) |
+        sort | awk -F/ '{ print $0 "\t" $NF }'
+      ;;
+  esac
+}
+
+run_action() {
+  case "$1" in
+    rebuild) exec kitty -- bash -c '"$0" do rebuild-here; exec zsh' "$(readlink -f "$0")" ;;
+    rebuild-here) rebuild ;;
+    update) terminal 'nix flake update ${1:+"$1"} --flake "$2"' "$2" "$flake" ;;
+    run)
+      # "cowsay hello": package, then its arguments, split on spaces
+      local words
+      read -ra words <<<"$2"
+      # with a system flake, use its pinned nixpkgs
+      terminal 'nix run ${1:+--inputs-from "$1"} "nixpkgs#$2" -- "${@:3}"' \
+        "$([ -e "$flake/flake.nix" ] && echo "$flake" || true)" "${words[@]}"
+      ;;
+    tmux) exec kitty -- tmux attach-session -t "=$2" ;;
+    fzp | fzsp)
+      # what fzp and fzsp do once both are picked
+      exec env PICK_DIR="$2" PICK_SUB="$3" kitty -- zsh -ic \
+        'cd "$PICK_DIR" && cd "$PICK_SUB" && _fz_activate_venv; exec zsh'
+      ;;
+    win) exec niri msg action focus-window --id "$2" ;;
+    kill) exec kill "$2" ;;
+    emoji) exec wl-copy -- "$2" ;;
+    wall)
+      pkill -x swaybg || true
+      exec niri msg action spawn -- swaybg -i "$2" -m fill
+      ;;
+  esac
+}
+
+case "$1" in
+  list) list "${@:2}" ;;
+  do) run_action "${@:2}" ;;
+esac

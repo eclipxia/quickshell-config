@@ -9,6 +9,9 @@ Scope {
   id: lock
 
   property bool locked: false
+  // Off NixOS the system's PAM and Nix's do not mix, so a lock made here could
+  // never be opened again: run the system's own swaylock instead.
+  readonly property bool external: Quickshell.env("QS_FOREIGN") === "1"
   property string buffer: ""
   property string status: ""
   property bool busy: false
@@ -23,7 +26,12 @@ Scope {
 
   IpcHandler {
     target: "lock"
-    function lock(): void { lock.locked = true; }
+    function lock(): void { lock.engage(); }
+  }
+
+  function engage() {
+    if (external) Quickshell.execDetached(["swaylock", "-f"]);
+    else locked = true;
   }
 
   PamContext {

@@ -32,6 +32,7 @@
           cliphist # clipboard menu
           wl-clipboard
           grim # workspace previews
+          swaybg # the launcher's /wall
           libnotify
           (python3.withPackages (ps: [ ps.python-dateutil ]))
         ];
@@ -81,11 +82,33 @@
         pkgs:
         let
           config = mkConfig pkgs;
+          # what the NixOS module installs, for use without it
+          fontsConf = pkgs.writeText "qs-bar-fonts.conf" ''
+            <?xml version="1.0"?>
+            <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+            <fontconfig>
+              <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+              <dir>${pkgs.inter}/share/fonts</dir>
+              <dir>${pkgs.nerd-fonts.jetbrains-mono}/share/fonts</dir>
+              <dir>${pkgs.nerd-fonts.symbols-only}/share/fonts</dir>
+            </fontconfig>
+          '';
         in
         pkgs.writeShellScriptBin "qs-bar" ''
           export PATH=${lib.makeBinPath (runtimeDeps pkgs)}:$PATH
+          export QS_EMOJI_FILE=${pkgs.unicode-emoji}/share/unicode/emoji/emoji-test.txt
           # calendar links / local events stay writable in the normal config dir
           export QS_DATA_DIR="''${QS_DATA_DIR:-''${XDG_CONFIG_HOME:-$HOME/.config}/quickshell}"
+          # Other distros: bring the fonts, and Mesa for Intel and AMD graphics.
+          # With NVIDIA's driver, run qs-bar through nixGL.
+          if [ -n "''${QS_FOREIGN:-}" ] || [ ! -e /etc/NIXOS ]; then
+            export QS_FOREIGN=1 FONTCONFIG_FILE=${fontsConf}
+            if [ ! -e /run/opengl-driver ] && [ ! -e /proc/driver/nvidia ]; then
+              export LIBGL_DRIVERS_PATH="''${LIBGL_DRIVERS_PATH:-${pkgs.mesa}/lib/dri}"
+              export __EGL_VENDOR_LIBRARY_DIRS="''${__EGL_VENDOR_LIBRARY_DIRS:-${pkgs.mesa}/share/glvnd/egl_vendor.d}"
+              export GBM_BACKENDS_PATH="''${GBM_BACKENDS_PATH:-${pkgs.mesa}/lib/gbm}"
+            fi
+          fi
           exec ${pkgs.quickshell}/bin/quickshell -p ${config}/share/quickshell "$@"
         '';
     in
