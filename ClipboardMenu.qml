@@ -15,6 +15,8 @@ PanelWindow {
   required property var theme
   property var entries: []   // [{ id, preview }], newest first
   readonly property int limit: 20
+  // copied images are decoded here for their previews, while the menu is open
+  readonly property string previewDir: Quickshell.env("XDG_RUNTIME_DIR") + "/quickshell-clipboard"
 
   anchors {
     top: true
@@ -33,6 +35,7 @@ PanelWindow {
     if (visible) reload();
     else {
       entries = []; // don't keep copied secrets in memory
+      Quickshell.execDetached(["rm", "-rf", "--", previewDir]);
       list.currentIndex = 0;
     }
   }
@@ -164,8 +167,32 @@ PanelWindow {
           required property var modelData
           required property int index
           width: list.width - 8
-          height: 30
+          // cliphist lists an image as "[[ binary data 12 KiB png 64x64 ]]"
+          readonly property bool isImage: /^\[\[ binary data .* (png|jpe?g|bmp|gif|webp) /.test(modelData.preview)
+          property string image: ""
+          height: isImage ? 80 : 30
           color: ListView.isCurrentItem || rowArea.containsMouse || removeArea.containsMouse ? menu.theme.cHover : "transparent"
+
+          // only the numeric id goes on the command line
+          Process {
+            running: row.isImage
+            command: ["sh", "-c", 'umask 077; mkdir -p "$1" && cliphist decode "$2" > "$1/$2"', "sh", menu.previewDir, row.modelData.id]
+            onExited: code => { if (code === 0) row.image = "file://" + menu.previewDir + "/" + row.modelData.id; }
+          }
+
+          Image {
+            visible: row.isImage
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            width: 128
+            height: 72
+            asynchronous: true
+            cache: false
+            fillMode: Image.PreserveAspectFit
+            sourceSize.width: 256
+            source: row.image
+          }
 
           MouseArea {
             id: rowArea
@@ -178,11 +205,11 @@ PanelWindow {
           Label {
             anchors.left: parent.left
             anchors.right: removeButton.left
-            anchors.leftMargin: 8
+            anchors.leftMargin: row.isImage ? 144 : 8
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
-            text: row.modelData.preview
+            text: row.isImage ? row.modelData.preview.replace(/^\[\[ binary data (.*) \]\]$/, "$1") : row.modelData.preview
           }
 
           Label {

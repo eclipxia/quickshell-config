@@ -51,7 +51,11 @@ PanelWindow {
     command("emoji", "search and copy an emoji", () => menuPick("emoji", "Emoji")),
     command("keys", "search the niri keybinds", () => menuPick("keys", "Keybind")),
     command("kill", "stop a process", () => menuPick("kill", "Process", confirmKill)),
-    command("wall", "change the wallpaper until next login", () => menuPick("wall", "Wallpaper"))
+    command("wall", "change the wallpaper until next login", () => {
+      menuPick("wall", "Wallpaper");
+      // rows are "path<TAB>name": show a preview of the path
+      picker = Object.assign({}, picker, { "image": line => "file://" + line.split("\t")[0].split("/").map(encodeURIComponent).join("/") });
+    })
   ].filter(item => !unavailable.includes(item.name))
 
   function command(name, description, run) {
@@ -156,7 +160,8 @@ PanelWindow {
 
   function matches(current, text) {
     if (current.live) return text.trim() ? current.live(text.trim()) : [];
-    const items = current.lines.map(line => ({ "label": current.label(line), "run": () => current.choose(line) }));
+    const items = current.lines.map(line => ({ "label": current.label(line), "run": () => current.choose(line),
+      "image": current.image ? current.image(line) : undefined }));
     return current.search ? items : filter(items, text);
   }
 
@@ -337,8 +342,23 @@ PanelWindow {
           required property var modelData
           required property int index
           width: list.width - 8
-          height: 36
+          readonly property bool preview: !!modelData.image
+          height: preview ? 80 : 36
           color: ListView.isCurrentItem || area.containsMouse ? menu.theme.cHover : "transparent"
+
+          Image {
+            id: thumbnail
+            visible: row.preview
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            width: 128
+            height: 72
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
+            sourceSize.width: 256
+            source: row.modelData.image || ""
+          }
 
           Image {
             id: icon
@@ -355,7 +375,7 @@ PanelWindow {
           }
 
           Label {
-            anchors.left: icon.visible ? icon.right : parent.left
+            anchors.left: row.preview ? thumbnail.right : icon.visible ? icon.right : parent.left
             anchors.right: parent.right
             anchors.leftMargin: 10
             anchors.rightMargin: 8
