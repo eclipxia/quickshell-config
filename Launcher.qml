@@ -6,7 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// App launcher. Type to filter, arrows move, Enter or a click starts the app,
+// App launcher. Type to filter, arrows or Ctrl+J/K move, Enter or a click starts the app,
 // Esc or a click outside closes. A leading / lists commands instead; add new
 // ones to `commands`.
 PanelWindow {
@@ -161,6 +161,7 @@ PanelWindow {
   function matches(current, text) {
     if (current.live) return text.trim() ? current.live(text.trim()) : [];
     const items = current.lines.map(line => ({ "label": current.label(line), "run": () => current.choose(line),
+      "sub": current.sub ? current.sub(line) : undefined, "detail": current.detail ? current.detail(line) : undefined,
       "image": current.image ? current.image(line) : undefined }));
     return current.search ? items : filter(items, text);
   }
@@ -170,7 +171,9 @@ PanelWindow {
     picker = {
       "title": title + "",
       "lines": [],
-      "label": line => line.replace("\t", "  —  "),
+      "label": line => line.split("\t")[0],
+      "sub": line => readable(line.split("\t")[1] || "").replace(/\s+/g, " "),
+      "detail": line => line.split("\t")[0] + "\n\n" + readable(line.split("\t")[1] || ""),
       "choose": line => {
         Quickshell.execDetached(["wl-copy", "--", line.split("\t")[0]]);
         menu.visible = false;
@@ -178,6 +181,12 @@ PanelWindow {
       "search": query => ["bash", flakeSearchBin, kind, query]
     };
     input.text = "";
+  }
+
+  // undo the index's line breaks and drop the manual's markup
+  function readable(text) {
+    return text.replace(/\x1f/g, "\n").replace(/\{[a-z]+\}`/g, "`").replace(/^:::.*$/gm, "")
+      .replace(/\]\(#[^)]*\)/g, "]").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   function runSearch() {
@@ -276,8 +285,8 @@ PanelWindow {
 
   Rectangle {
     anchors.centerIn: parent
-    width: 520
-    height: 460
+    width: 760
+    height: 600
     color: menu.theme.cSurface
     border.width: 1
     border.color: menu.theme.cLine
@@ -324,6 +333,13 @@ PanelWindow {
         }
         Keys.onDownPressed: list.incrementCurrentIndex()
         Keys.onUpPressed: list.decrementCurrentIndex()
+        Keys.onPressed: event => {
+          if (!(event.modifiers & Qt.ControlModifier)) return;
+          if (event.key === Qt.Key_J) list.incrementCurrentIndex();
+          else if (event.key === Qt.Key_K) list.decrementCurrentIndex();
+          else return;
+          event.accepted = true;
+        }
       }
 
       ListView {
@@ -343,7 +359,8 @@ PanelWindow {
           required property int index
           width: list.width - 8
           readonly property bool preview: !!modelData.image
-          height: preview ? 80 : 36
+          readonly property bool twoLines: !!modelData.sub
+          height: preview ? 80 : twoLines ? 46 : 36
           color: ListView.isCurrentItem || area.containsMouse ? menu.theme.cHover : "transparent"
 
           Image {
@@ -374,13 +391,27 @@ PanelWindow {
               : Quickshell.iconPath(row.modelData.icon, true) || Quickshell.iconPath("application-x-executable")
           }
 
-          Label {
+          Column {
             anchors.left: row.preview ? thumbnail.right : icon.visible ? icon.right : parent.left
             anchors.right: parent.right
             anchors.leftMargin: 10
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            text: row.modelData.label
+            spacing: 2
+
+            Label {
+              width: parent.width
+              font.bold: row.twoLines
+              text: row.modelData.label
+            }
+
+            Label {
+              width: parent.width
+              visible: row.twoLines
+              color: menu.theme.cMuted
+              font.pixelSize: 12
+              text: row.modelData.sub || ""
+            }
           }
 
           MouseArea {
@@ -397,6 +428,35 @@ PanelWindow {
           visible: list.count === 0
           text: lister.running ? "Loading…" : "Nothing matches"
           color: menu.theme.cMuted
+        }
+      }
+
+      // the selected result in full
+      Rectangle {
+        readonly property var current: menu.results[list.currentIndex]
+        Layout.fillWidth: true
+        Layout.preferredHeight: 200
+        visible: !!(current && current.detail)
+        color: "transparent"
+        border.width: 1
+        border.color: menu.theme.cLine
+
+        ScrollView {
+          id: detailView
+          anchors.fill: parent
+          anchors.margins: 10
+          clip: true
+          contentWidth: availableWidth
+
+          Text {
+            width: detailView.availableWidth
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: menu.theme.cFg
+            font.family: menu.theme.fontFamily
+            font.pixelSize: 13
+            text: detailView.parent.current ? detailView.parent.current.detail || "" : ""
+          }
         }
       }
     }

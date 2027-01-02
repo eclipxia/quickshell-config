@@ -7,7 +7,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Clipboard history (cliphist): click an entry to copy it, ✕ to delete it.
-// Centred on one screen. Arrows move, Enter copies, Delete removes, Esc or a
+// Centred on one screen. Arrows or Ctrl+J/K move, Enter copies, Delete removes, Esc or a
 // click outside closes.
 PanelWindow {
   id: menu
@@ -38,6 +38,19 @@ PanelWindow {
       Quickshell.execDetached(["rm", "-rf", "--", previewDir]);
       list.currentIndex = 0;
     }
+  }
+
+  // the selected entry in full, for the pane under the list
+  readonly property var current: entries[list.currentIndex]
+  readonly property bool currentIsImage: !!current && /^\[\[ binary data .* (png|jpe?g|bmp|gif|webp) /.test(current.preview)
+  property string fullText: ""
+  onCurrentChanged: readCurrent()
+  function readCurrent() {
+    fullText = "";
+    textProcess.running = false;
+    if (!current || currentIsImage) return;
+    textProcess.command = ["sh", "-c", 'cliphist decode "$1" | head -c 20000', "sh", current.id];
+    textProcess.running = true;
   }
 
   function toggle(outputName) {
@@ -87,6 +100,12 @@ PanelWindow {
     }
   }
   Process {
+    id: textProcess
+    stdout: StdioCollector {
+      onStreamFinished: if (menu.visible) menu.fullText = text
+    }
+  }
+  Process {
     id: changeProcess
     onExited: menu.reload()
   }
@@ -107,8 +126,8 @@ PanelWindow {
   Rectangle {
     objectName: "clipboardCard"
     anchors.centerIn: parent
-    width: 520
-    height: 460
+    width: 760
+    height: 600
     color: menu.theme.cSurface
     border.width: 1
     border.color: menu.theme.cLine
@@ -157,6 +176,13 @@ PanelWindow {
         highlightMoveDuration: 0
         keyNavigationWraps: true
         Keys.onEscapePressed: menu.visible = false
+        Keys.onPressed: event => {
+          if (!(event.modifiers & Qt.ControlModifier)) return;
+          if (event.key === Qt.Key_J) list.incrementCurrentIndex();
+          else if (event.key === Qt.Key_K) list.decrementCurrentIndex();
+          else return;
+          event.accepted = true;
+        }
         Keys.onReturnPressed: menu.copyCurrent()
         Keys.onEnterPressed: menu.copyCurrent()
         Keys.onDeletePressed: if (currentIndex >= 0 && currentIndex < count) menu.remove(menu.entries[currentIndex].id)
@@ -237,6 +263,45 @@ PanelWindow {
           visible: list.count === 0
           text: "Nothing copied yet"
           color: menu.theme.cMuted
+        }
+      }
+
+      Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 220
+        visible: !!menu.current
+        color: "transparent"
+        border.width: 1
+        border.color: menu.theme.cLine
+
+        ScrollView {
+          id: fullView
+          anchors.fill: parent
+          anchors.margins: 10
+          visible: !menu.currentIsImage
+          clip: true
+          contentWidth: availableWidth
+
+          Text {
+            width: fullView.availableWidth
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: menu.theme.cFg
+            font.family: menu.theme.fontFamily
+            font.pixelSize: 13
+            text: menu.fullText
+          }
+        }
+
+        Image {
+          anchors.fill: parent
+          anchors.margins: 6
+          visible: menu.currentIsImage
+          asynchronous: true
+          cache: false
+          fillMode: Image.PreserveAspectFit
+          sourceSize.height: 440
+          source: visible && list.currentItem ? list.currentItem.image : ""
         }
       }
     }

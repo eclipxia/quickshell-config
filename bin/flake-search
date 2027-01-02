@@ -8,14 +8,15 @@ set -euo pipefail
 
 self=$(readlink -f "$0")
 flake=${QS_FLAKE_DIR:-$HOME/git/NixOS}
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/quickshell-search
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/quickshell-search/v2
 mkdir -p "$cache"
 
 index() { # attribute of flake-index.nix
   nix eval --impure --json --file "${self%/*}/flake-index.nix" "$1" \
     --argstr dir "$flake"
 }
-rows='.[] | [.name, (.description | gsub("\\s+"; " "))] | @tsv'
+# a row is one line, so line breaks inside a description travel as \x1f
+rows='.[] | [.name, ((.description // "") | sub("\\s+$"; "") | gsub("\t"; " ") | gsub("\n"; "\u001f"))] | @tsv'
 
 if [ "$1" = build ]; then
   tmp=$(mktemp "$cache/tmp.XXXXXX")

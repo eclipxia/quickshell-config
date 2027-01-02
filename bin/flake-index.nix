@@ -19,7 +19,8 @@ let
       map (option: {
         inherit host;
         inherit (option) name;
-        description = "${option.type or ""}: ${text (option.description or "")}";
+        # type, then the description as written, as paragraphs
+        description = "${option.type or ""}\n\n${text (option.description or "")}";
       }) (lib.filter (o: o.visible && !o.internal) (lib.optionAttrSetToDocList system.options))
     ) hosts
   );
